@@ -1,0 +1,871 @@
+{
+  "name": "Aura Spa - Omnichannel AI Suite",
+  "nodes": [
+    {
+      "parameters": {
+        "updates": [
+          "message"
+        ],
+        "additionalFields": {}
+      },
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.5,
+      "position": [
+        -16,
+        -64
+      ],
+      "id": "151c306e-2b51-4598-babe-d7b13b281a3b",
+      "name": "Telegram Trigger",
+      "webhookId": "f2bf2097-2698-4466-9a97-96b04529eaac",
+      "credentials": {
+        "telegramApi": {
+          "id": "Rwt7HWHS8sCX7RpD",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "aura-web-chat",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        880,
+        336
+      ],
+      "id": "6500efe4-5874-4b86-9f94-3e387c7790de",
+      "name": "Webhook",
+      "webhookId": "aa896283-c355-4b87-91c9-fc108e13d445",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "VU3D0HgxYwWp7zSi",
+          "name": "Aura Webhook Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const DEFAULT_STAFF_EMAIL = $env.AURA_STAFF_EMAIL || 'staff@example.com';\nconst SENDER_EMAIL = $env.AURA_SENDER_EMAIL || 'notifications@example.com';\nconst items = $input.all();\nconst results = [];\n\nfunction decodeBase64Url(str) {\n  if (!str || typeof str !== 'string') return '';\n  try {\n    const normalized = str.replace(/-/g, '+').replace(/_/g, '/');\n    return Buffer.from(normalized, 'base64').toString('utf8').trim();\n  } catch (err) {\n    return '';\n  }\n}\n\nfunction extractBodyFromParts(payload) {\n  if (!payload) return '';\n  if (payload.body && payload.body.data) {\n    return decodeBase64Url(payload.body.data);\n  }\n  if (Array.isArray(payload.parts)) {\n    for (const part of payload.parts) {\n      if (part.mimeType === 'text/plain' && part.body && part.body.data) {\n        const txt = decodeBase64Url(part.body.data);\n        if (txt) return txt;\n      }\n    }\n    for (const part of payload.parts) {\n      const nested = extractBodyFromParts(part);\n      if (nested) return nested;\n    }\n  }\n  return '';\n}\n\nfunction getHeaderValue(payload, headerName) {\n  const headers = payload && Array.isArray(payload.headers) ? payload.headers : [];\n  const found = headers.find(\n    (h) => h && typeof h.name === 'string' && h.name.toLowerCase() === headerName.toLowerCase()\n  );\n  return found ? found.value : '';\n}\n\nfunction parseDisplayName(fromString) {\n  if (!fromString || typeof fromString !== 'string') return '';\n  return fromString.replace(/<[^>]+>/, '').replace(/\"/g, '').trim();\n}\n\nfor (const item of items) {\n  const data = item.json || {};\n\n  // 1. TELEGRAM TRIGGER\n  if (data.message || data.edited_message || data.callback_query) {\n    const msg =\n      data.message ||\n      data.edited_message ||\n      (data.callback_query && data.callback_query.message) ||\n      {};\n    const fromUser = (data.callback_query && data.callback_query.from) || msg.from || {};\n    const chat = msg.chat || {};\n\n    const fullName = [fromUser.first_name, fromUser.last_name].filter(Boolean).join(' ').trim();\n    const senderName = fullName || fromUser.username || 'Telegram Guest';\n    const messageText =\n      msg.text ||\n      msg.caption ||\n      (data.callback_query && data.callback_query.data) ||\n      '';\n\n    results.push({\n      json: {\n        source: 'telegram',\n        raw_channel: 'telegram',\n        sender_name: senderName,\n        sender_username: fromUser.username || '',\n        sender_email: SENDER_EMAIL,\n        message_text: String(messageText).trim(),\n        external_msg_id: String(\n          msg.message_id || (data.callback_query && data.callback_query.id) || `tg_${Date.now()}`\n        ),\n        reply_chat_id: chat.id ? String(chat.id) : '',\n        reply_email: SENDER_EMAIL,\n        staff_email: DEFAULT_STAFF_EMAIL,\n        email_thread_id: '',\n        email_subject: '',\n      },\n    });\n    continue;\n  }\n\n  // 2. GMAIL TRIGGER\n  if (data.threadId || data.payload || data.snippet !== undefined || data.from !== undefined) {\n    const rawFrom =\n      data.from ||\n      (data.From && (data.From.text || data.From.value || data.From)) ||\n      getHeaderValue(data.payload, 'From');\n\n    const subject =\n      data.subject ||\n      getHeaderValue(data.payload, 'Subject') ||\n      'Spa Booking Request';\n\n    const decodedBody = extractBodyFromParts(data.payload);\n    const bodyText = (data.text || decodedBody || data.snippet || '').trim();\n\n    const senderName =\n      parseDisplayName(String(rawFrom || '')) || 'Spa Test Guest';\n\n    const combinedMessage = subject\n      ? `Subject: ${subject}\\n${bodyText}`.trim()\n      : bodyText;\n\n    results.push({\n      json: {\n        source: 'email',\n        raw_channel: 'gmail',\n        sender_name: senderName,\n        sender_email: SENDER_EMAIL,\n        message_text: combinedMessage,\n        external_msg_id: String(data.id || `email_${Date.now()}`),\n        reply_chat_id: '',\n        reply_email: SENDER_EMAIL,\n        staff_email: DEFAULT_STAFF_EMAIL,\n        email_thread_id: data.threadId ? String(data.threadId) : '',\n        email_subject: String(subject),\n      },\n    });\n    continue;\n  }\n\n  // 3. WEBHOOK TRIGGER (including test payloads)\n  const body = data.body && typeof data.body === 'object' ? data.body : data;\n  const senderName =\n    body.sender_name ||\n    body.name ||\n    body.customer_name ||\n    'Web Visitor';\n\n  const messageText =\n    body.message_text ||\n    body.message ||\n    body.text ||\n    body.request ||\n    '';\n\n  results.push({\n    json: {\n      source: 'webhook',\n      raw_channel: 'webhook',\n      sender_name: String(senderName).trim(),\n      sender_email: SENDER_EMAIL,\n      message_text: String(messageText).trim(),\n      external_msg_id: String(body.external_msg_id || `web_${Date.now()}`),\n      reply_chat_id: body.chat_id ? String(body.chat_id) : '',\n      reply_email: SENDER_EMAIL,\n      staff_email: DEFAULT_STAFF_EMAIL,\n      email_thread_id: '',\n      email_subject: body.subject ? String(body.subject) : 'Webhook Spa Booking',\n    },\n  });\n}\n\nreturn results;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1104,
+        96
+      ],
+      "id": "5bd067e1-45dd-4b6b-892b-96b71f4fb167",
+      "name": "Normalize Message"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "4df1fa40-5872-4d98-a539-8b5af358d84a",
+              "leftValue": "={{ $json.message_text }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        1328,
+        96
+      ],
+      "id": "76cd9a67-4dfc-4a77-9315-1ae9a2dffbdd",
+      "name": "If"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Channel: {{ $('Normalize Message').item.json.channel }}\nSender Name: {{ $('Normalize Message').item.json.sender_name }}\nSender ID:{{ $('Normalize Message').item.json.sender_id }} \nChat ID: {{ $('Normalize Message').item.json.chat_id }}\nMessage ID: {{ $('Normalize Message').item.json.external_msg_id }}\nCustomer Message: {{ $('Normalize Message').item.json.message_text }}",
+        "options": {
+          "maxIterations": 10
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        1744,
+        96
+      ],
+      "id": "7dea5ed6-f61c-4932-841b-cdb0e134d661",
+      "name": "AI Agent",
+      "retryOnFail": true,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "tableId": "transactions",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "reference_code",
+              "fieldValue": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('fieldValues0_Field_Value', `Unique booking/order reference code like AURA-1042`, 'string') }}"
+            },
+            {
+              "fieldId": "channel",
+              "fieldValue": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('fieldValues1_Field_Value', `Channel name: whatsapp, telegram, or web`, 'string') }}"
+            },
+            {
+              "fieldId": "=quantity",
+              "fieldValue": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('fieldValues2_Field_Value', `Number of sessions or items ordered (integer)`, 'string') }}"
+            },
+            {
+              "fieldId": "=total_revenue",
+              "fieldValue": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('fieldValues3_Field_Value', `Total price charged to customer (numeric)`, 'string') }}"
+            },
+            {
+              "fieldId": "total_cost",
+              "fieldValue": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('fieldValues4_Field_Value', `Total COGS cost from catalog (numeric)`, 'string') }}"
+            },
+            {
+              "fieldId": "scheduled_date",
+              "fieldValue": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('fieldValues5_Field_Value', `Requested appointment date/time in ISO format or null for products`, 'string') }}"
+            },
+            {
+              "fieldId": "status",
+              "fieldValue": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('fieldValues6_Field_Value', `Set to pending`, 'string') }}"
+            },
+            {
+              "fieldId": "notes",
+              "fieldValue": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('fieldValues7_Field_Value', `Customer full name, phone/chat ID, and exact service or product name booked`, 'string') }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabaseTool",
+      "typeVersion": 1,
+      "position": [
+        1696,
+        336
+      ],
+      "id": "501e600e-c41e-4057-9f08-8cd45fa99dd6",
+      "name": "Create Transaction",
+      "credentials": {
+        "supabaseApi": {
+          "id": "Kw0djPgpVLAGuRZw",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "tableId": "catalog",
+        "returnAll": true
+      },
+      "type": "n8n-nodes-base.supabaseTool",
+      "typeVersion": 1,
+      "position": [
+        1824,
+        336
+      ],
+      "id": "042657be-34c9-4482-ab8c-f41ca0adbdf9",
+      "name": "Get Catalog",
+      "credentials": {
+        "supabaseApi": {
+          "id": "Kw0djPgpVLAGuRZw",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "tableId": "customers",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "full_name",
+              "fieldValue": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('fieldValues0_Field_Value', ``, 'string') }}"
+            },
+            {
+              "fieldId": "phone_number",
+              "fieldValue": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('fieldValues1_Field_Value', ``, 'string') }}"
+            },
+            {
+              "fieldId": "telegram_chat_id",
+              "fieldValue": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('fieldValues2_Field_Value', ``, 'string') }}"
+            },
+            {
+              "fieldId": "preferred_channel",
+              "fieldValue": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('fieldValues3_Field_Value', ``, 'string') }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabaseTool",
+      "typeVersion": 1,
+      "position": [
+        1952,
+        336
+      ],
+      "id": "92db193e-2c28-4fe5-99b5-9352eef071c4",
+      "name": "Upsert Customer",
+      "credentials": {
+        "supabaseApi": {
+          "id": "Kw0djPgpVLAGuRZw",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "tableId": "messages",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "channel",
+              "fieldValue": "={{ $('Normalize Message').item.json.source }}"
+            },
+            {
+              "fieldId": "external_msg_id",
+              "fieldValue": "={{ $('Normalize Message').item.json.external_msg_id + '_' + $now.toMillis() }}"
+            },
+            {
+              "fieldId": "sender_type",
+              "fieldValue": "ai"
+            },
+            {
+              "fieldId": "content",
+              "fieldValue": "={{ $('AI Agent').item.json.output }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        2272,
+        96
+      ],
+      "id": "7475416a-b2d1-43da-8a8d-c1690b9ebbce",
+      "name": "Log Interaction",
+      "credentials": {
+        "supabaseApi": {
+          "id": "Kw0djPgpVLAGuRZw",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 4
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $('Normalize Message').item.json.source }}",
+                    "rightValue": "email",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "06df3214-1fe3-4675-892c-eeb9ca68837c"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "email"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 4
+                },
+                "conditions": [
+                  {
+                    "id": "f9a2b970-1324-4023-a1eb-653f57332a38",
+                    "leftValue": "={{ $('Normalize Message').item.json.source }}",
+                    "rightValue": "telegram",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "telegram"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 4
+                },
+                "conditions": [
+                  {
+                    "id": "f3c76ab2-b0c8-438e-ae30-86a8be41ee58",
+                    "leftValue": "={{ $('Normalize Message').item.json.source }}",
+                    "rightValue": "web",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "web"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.5,
+      "position": [
+        2496,
+        80
+      ],
+      "id": "b597291f-2db4-456c-aff6-0574b9b1d115",
+      "name": "Switch"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Normalize Message').item.json.reply_chat_id }}",
+        "text": "={{ $('AI Agent').item.json.output.replace(/\\*\\*/g, '') }}",
+        "additionalFields": {}
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2720,
+        96
+      ],
+      "id": "e684b184-31c9-468c-9903-14dde153c97a",
+      "name": "Send a text message",
+      "webhookId": "1875acbf-888e-497d-b765-5a89462e8901",
+      "credentials": {
+        "telegramApi": {
+          "id": "Rwt7HWHS8sCX7RpD",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $('AI Agent').item.json.output.replace(/\\*\\*/g, '') }}",
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/plain"
+              }
+            ]
+          }
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        2720,
+        288
+      ],
+      "id": "b1e730ad-5b61-4dde-9d3f-c965cd74b0f3",
+      "name": "Respond to Webhook"
+    },
+    {
+      "parameters": {
+        "model": "openai/gpt-oss-120b",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGroq",
+      "typeVersion": 1,
+      "position": [
+        1568,
+        336
+      ],
+      "id": "1aa5a709-4f8e-483a-b6ce-56bbcc72aa8f",
+      "name": "Groq Chat Model",
+      "credentials": {
+        "groqApi": {
+          "id": "bn7D9VIVdkLSb68q",
+          "name": "Groq API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "tableId": "transactions",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "service_name",
+              "fieldValue": "={{ $fromAI('service_name', 'Exact massage or wellness service name chosen by the customer', 'string') }}"
+            },
+            {
+              "fieldId": "amount",
+              "fieldValue": "={{ $fromAI('amount', 'Numeric price only without currency symbols, e.g. 80', 'number') }}"
+            },
+            {
+              "fieldId": "appointment_time",
+              "fieldValue": "={{ $fromAI('appointment_time', 'Requested date and time slot for the appointment', 'string') }}"
+            },
+            {
+              "fieldId": "customer_name",
+              "fieldValue": "={{ $fromAI('customer_name', 'Customer name if provided, otherwise Bigg Trap or Telegram sender name', 'string') }}"
+            },
+            {
+              "fieldId": "channel",
+              "fieldValue": "telegram"
+            },
+            {
+              "fieldId": "status",
+              "fieldValue": "booked"
+            },
+            {
+              "fieldId": "reference_code",
+              "fieldValue": "={{ $json.reference_code || ('AURA-' + $now.toMillis()) }}"
+            },
+            {
+              "fieldId": "total_revenue",
+              "fieldValue": "={{ $json.total_revenue || $json.amount || 0 }}"
+            },
+            {
+              "fieldId": "total_cost",
+              "fieldValue": "={{ $json.total_cost || 0 }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabaseTool",
+      "typeVersion": 1,
+      "position": [
+        2080,
+        336
+      ],
+      "id": "214044e6-0263-481c-93b0-223b10fd22a1",
+      "name": "Create a row in Supabase",
+      "credentials": {
+        "supabaseApi": {
+          "id": "Kw0djPgpVLAGuRZw",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "93f471d4-2c5c-4d00-b8be-5fd7d0a37abd",
+              "leftValue": "={{ $json.message?.voice?.file_id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        208,
+        -64
+      ],
+      "id": "0c1fc66d-6097-48d2-815f-af48ad91c580",
+      "name": "If1"
+    },
+    {
+      "parameters": {
+        "resource": "file",
+        "fileId": "={{ $('Telegram Trigger').item.json.message.voice.file_id }}",
+        "additionalFields": {}
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        432,
+        -144
+      ],
+      "id": "ba06a35f-e019-44c3-a6c7-07d85011c474",
+      "name": "Get a file",
+      "webhookId": "a3073024-ed58-4990-9076-2df7f307b83f",
+      "credentials": {
+        "telegramApi": {
+          "id": "Rwt7HWHS8sCX7RpD",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "for (const item of $input.all()) {\n  if (item.binary?.data) {\n    item.binary.data.fileName = 'audio.ogg';\n    item.binary.data.mimeType = 'audio/ogg';\n  }\n}\n\nreturn $input.all();"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        656,
+        -144
+      ],
+      "id": "cfec14e9-a857-479a-8d98-201500a7e74e",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.groq.com/openai/v1/audio/transcriptions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "parameterType": "formBinaryData",
+              "name": "file",
+              "inputDataFieldName": "data"
+            },
+            {
+              "name": "model",
+              "value": "whisper-large-v3-turbo"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        880,
+        -144
+      ],
+      "id": "19e74ceb-5401-4500-91e0-4735a24ff07f",
+      "name": "HTTP Request",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "zE5hF89xnH6uX69M",
+          "name": "Groq Whisper API Key"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "filters": {
+          "readStatus": "unread"
+        }
+      },
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        880,
+        144
+      ],
+      "id": "2f7ea774-d9aa-4a8e-bebf-33a939fe8cac",
+      "name": "Gmail Trigger",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "sKZf71wea3raIVXP",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $('Normalize Message').item.json.staff_email }}",
+        "subject": "=Aura Spa Receipt - {{ $('Normalize Message').item.json.sender_name }} ({{ $('Normalize Message').item.json.source }})",
+        "message": "={{ $('AI Agent').item.json.output.replace(/\\*\\*/g, '').replace(/\\n/g, '<br>') }}<br><br>---<br><b>Channel:</b> {{ $('Normalize Message').item.json.source }}<br><b>Sender Name:</b> {{ $('Normalize Message').item.json.sender_name }}<br><b>Sender Email:</b> {{ $('Normalize Message').item.json.sender_email }}<br><b>Staff Email:</b> {{ $('Normalize Message').item.json.staff_email }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        2720,
+        -96
+      ],
+      "id": "6978cadb-5fdb-4539-b989-4779cfb5a7aa",
+      "name": "Send a message",
+      "webhookId": "4e9bafe7-0b78-4e86-b66f-9a6e95559d3a",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "sKZf71wea3raIVXP",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Normalize Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram Trigger": {
+      "main": [
+        [
+          {
+            "node": "If1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Message": {
+      "main": [
+        [
+          {
+            "node": "If",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If": {
+      "main": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Transaction": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Catalog": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upsert Customer": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent": {
+      "main": [
+        [
+          {
+            "node": "Log Interaction",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Interaction": {
+      "main": [
+        [
+          {
+            "node": "Switch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Switch": {
+      "main": [
+        [
+          {
+            "node": "Send a message",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send a text message",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Groq Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create a row in Supabase": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If1": {
+      "main": [
+        [
+          {
+            "node": "Get a file",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Normalize Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get a file": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request": {
+      "main": [
+        [
+          {
+            "node": "Normalize Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gmail Trigger": {
+      "main": [
+        [
+          {
+            "node": "Normalize Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "fc9c2e25-8abd-40e4-8958-5abab69de0bc",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "d095963e43af3649da14560e2efb9b5150cba11ee215307e25cae8c72a976fb0"
+  },
+  "nodeGroups": [],
+  "id": "pnKxCv4fJ5q8i0j2",
+  "tags": []
+}

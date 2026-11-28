@@ -1,0 +1,91 @@
+# Aura Spa — Omnichannel AI Booking & Executive Analytics Suite
+
+An end-to-end **AI workflow automation and analytics system** built with **n8n**, **Supabase**, **Groq**, and an interactive **Monday–Friday Executive Dashboard**. The system receives customer inquiries and bookings across **Telegram**, **Gmail**, and **Webhook** channels, normalizes payloads into a unified format, processes requests through an **AI Agent** backed by catalog/customer/transaction tools, persists records in **Supabase**, routes responses back through the originating channel, and visualizes performance in a browser-based analytics dashboard.
+
+---
+
+## System Architecture
+
+```text
+[Telegram Trigger] ──(Voice -> File -> JS -> Groq HTTP)──┐
+                                                         ├──► Normalize Message ──► AI Agent ──► Supabase (transactions)
+[Gmail Trigger] ─────────────────────────────────────────┤                                            │
+[Webhook] ───────────────────────────────────────────────┘                                            ▼
+                                                                                     [Aura Spa Analytics Dashboard]
+                                                                                     (Mon–Fri Bookings, Revenue, P&L)
+                                                                                                    ▲
+Switch (Channel Routing) ──► Gmail Reply / Telegram Reply / Webhook Response ───────────────────────┘
+```
+
+### How Data Flows Through the System
+1. **Multi-Channel Intake:** Messages enter via **Telegram Trigger**, **Gmail Trigger**, or **Webhook**, with Telegram audio routed through file retrieval, JavaScript preparation, and Groq transcription before normalization.
+2. **Normalization & AI Agent:** `Normalize Message` standardizes incoming payloads so the `AI Agent` can look up catalog options, manage customer details, create booking/transaction records, and craft channel-appropriate replies.
+3. **Database & Telemetry:** Booking and interaction data is stored in **Supabase** (`transactions` and interaction logs) and surfaced on the **Aura Spa AI — Monday–Friday Analytics Dashboard** (`aura_spa_dashboard.html`) with weekday breakdowns, KPI cards, bar/pie visualizations, and USD/GHS switching.
+4. **Channel-Aware Routing:** A `Switch` node sends each response back to its source channel (`Send a message` for Gmail, `Send a text message` for Telegram, or `Respond to Webhook`).
+
+---
+
+## Visual Showcase
+
+### 1. Published n8n Workflow Canvas
+![Aura Spa Workflow Canvas](workflow-published.png)
+
+### 2. Local HTTPS Tunnel via ngrok
+![ngrok Tunnel Active](ngrok-terminal.png)
+
+### 3. Live Telegram Bot & Scheduling Response
+![Workflow Execution and Telegram Chat](execution-and-chat.png)
+
+### 4. Aura Spa Monday–Friday Analytics Dashboard
+![Aura Spa Executive Dashboard](aura-spa-dashboard.png)
+
+---
+
+## Engineering Log: Challenges, Regains & Solutions
+
+* **Telegram Webhook & Publishing Errors (`Bad request - please check your parameters`)**
+  * **Problem:** Publishing failed when webhook registration attempted to use a local/unconfigured endpoint or conflicted with existing bot webhook states.
+  * **Solution:** Verified the active `ngrok` HTTPS forwarding tunnel (`https://<your-ngrok-subdomain>.ngrok-free.app -> http://localhost:5678`), checked for conflicting bot triggers, and aligned `WEBHOOK_URL`, `N8N_HOST`, and `N8N_PROTOCOL=https` before republishing.
+* **Local Startup & Environment Path Issues (`MODULE_NOT_FOUND`)**
+  * **Problem:** Launching `n8n` from a local working directory after setting environment variables hit a module path error under npm's global `n8n` bin path.
+  * **Solution:** Checked the workspace directory and startup command so n8n booted cleanly with its environment variables intact and returned to a `Published` state.
+* **Database Field & Schema Hardening**
+  * **Problem:** Early booking runs risked missing or malformed transaction fields when writing to Supabase.
+  * **Solution:** Enforced clean field mapping for transaction records (`reference_code`, `total_revenue`, `total_cost`, `net_profit`, `status`, and timestamps) so text bookings save reliably.
+* **Local Hosting Uptime & Email Polling Trade-Offs**
+  * **Problem:** Turning off the host PC stops local `n8n` and `ngrok`, meaning incoming chat/webhook requests cannot be answered while offline; email triggers can also feel delayed or repeat if polling/retries are not guarded.
+  * **Solution:** Documented local hosting as ideal for development and testing while recommending a 24/7 cloud host/server for production business use, alongside execution/trigger checks to prevent duplicate replies.
+* **Voice Branch vs. Core Text Stability**
+  * **Problem:** Text-based menu and booking flows executed reliably end-to-end, whereas voice notes could finish an execution without delivering a clear reply back in Telegram.
+  * **Solution:** Prioritized shipping a dependable text, database, and dashboard pipeline first, parking deeper voice-transcription debugging for a later iteration.
+
+---
+
+## Repository Structure
+
+```text
+aura-spa-ai-suite/
+├── README.md
+├── workflow-published.png
+├── ngrok-terminal.png
+├── execution-and-chat.png
+├── aura-spa-dashboard.png
+├── aura_spa_dashboard.html                # Interactive Mon–Fri analytics dashboard
+└── Aura Spa - Omnichannel AI Suite.json   # Sanitized n8n workflow export
+```
+
+---
+
+## Setup & Usage Notes
+
+1. **Start n8n & ngrok (Local Development):** Run your local n8n instance on port `5678` and expose it over HTTPS with `ngrok http 5678`, updating your webhook/trigger environment settings to match your active HTTPS tunnel URL.
+2. **Import Workflow:** Import `Aura Spa - Omnichannel AI Suite.json` into n8n, attach your own **Telegram**, **Gmail**, **Groq**, and **Supabase** credentials, set your `STAFF_EMAIL` and `SENDER_EMAIL` environment variables (never commit raw API keys or tokens), and toggle the workflow to **Published**.
+3. **Open the Dashboard:** Open `aura_spa_dashboard.html` in any modern browser to view sample Mon–Fri analytics or connect your own Supabase project credentials locally.
+
+---
+
+## Roadmap
+
+* **Interactive Booking Link & Full-Stack Portal:** Build a shareable web portal with user sign-up/login, item browsing/purchases, and customer reviews.
+* **Automated Admin Alerts & Batch Summaries:** Trigger Gmail notifications on user logins/key actions and generate/refresh admin dashboard reports after sessions or batches of bookings.
+* **Voice Transcription Enhancement:** Revisit and harden the Telegram voice-to-text pipeline in a future release.
