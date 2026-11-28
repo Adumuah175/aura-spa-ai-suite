@@ -16,7 +16,7 @@ An automated booking, inquiry triage, and scheduling workflow built in n8n that 
 ### 2. Automated Scheduling Response (Telegram)
 ![Telegram Scheduling Assistant Response](execution-and-chat.png)
 
-### 3. Telemetry Dashboard (Sample Data Mode)
+### 3. Temporary Telemetry Dashboard (Sample Data Mode)
 ![Aura Spa Telemetry Dashboard](aura-spa-dashboard.jpg)
 
 Note on Telemetry Figures: The dashboard screenshot above is captured in Sample Data mode for safe portfolio demonstration with no live customer PII or production database secrets exposed. Figures shown for Mon-Fri (Nov 23-27, 2026) are:
