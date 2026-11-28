@@ -11,13 +11,13 @@ An automated booking, inquiry triage, and scheduling workflow built in n8n that 
 ## Visual Walkthrough
 
 ### 1. n8n Workflow Canvas
-![Aura Spa Omnichannel Workflow](workflow-published_2.png)
+![Aura Spa Omnichannel Workflow](workflow-published.png)
 
 ### 2. Automated Scheduling Response (Telegram)
 ![Telegram Scheduling Assistant Response](execution-and-chat.png)
 
 ### 3. Temporary Telemetry Dashboard (Sample Data Mode)
-![Aura Spa Telemetry Dashboard](aura-spa-dashboard.jpg)
+![Aura Spa Telemetry Dashboard](aura-spa-dashboard.png)
 
 Note on Telemetry Figures: The dashboard screenshot above is captured in Sample Data mode for safe portfolio demonstration with no live customer PII or production database secrets exposed. Figures shown for Mon-Fri (Nov 23-27, 2026) are:
 - Customers Booked: 43 confirmed Mon-Fri bookings (Mon: 6, Tue: 8, Wed: 7, Thu: 10, Fri: 12)
@@ -30,7 +30,7 @@ Note on Telemetry Figures: The dashboard screenshot above is captured in Sample 
 
 - No Hardcoded PII or Credentials: Personal emails, names, OAuth tokens, and live tunnel URLs are excluded from the exported workflow JSON and screenshots.
 - Webhook Authentication: The Webhook node is configured with Header Auth rather than unauthenticated public access.
-- Safe Frontend Rendering: Dynamic values in aura_spa_dashboard.html are rendered safely via textContent rather than raw innerHTML injection.
+- Safe Frontend Rendering: Dynamic values in aura-spa-dashbooard.html are rendered safely via textContent rather than raw innerHTML injection.
 
 ## Setup Overview
 
